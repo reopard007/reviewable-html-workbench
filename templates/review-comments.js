@@ -977,8 +977,11 @@
     const saved = localStorage.getItem(storageKey);
     if (saved && Array.from(select.options).some((o) => o.value === saved)) {
       select.value = saved;
+    } else {
+      // resolved threads stay hidden until the reviewer opts into "all"
+      select.value = "hide-resolved";
     }
-    state.filter = select.value || "all";
+    state.filter = select.value || "hide-resolved";
     select.addEventListener("change", () => {
       state.filter = select.value || "all";
       localStorage.setItem(storageKey, state.filter);

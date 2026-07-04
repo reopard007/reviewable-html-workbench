@@ -80,6 +80,13 @@ class ReviewCommentsJavaScriptTest(unittest.TestCase):
         self.assertIn("Math.min(entries[index].ideal, limit)", layout_block)
         self.assertIn("Math.max(tops[index], cursor, 0)", layout_block)
 
+    def test_filter_defaults_to_hiding_resolved_threads(self) -> None:
+        script = (ROOT / "templates/review-comments.js").read_text(encoding="utf-8")
+        filter_block = script[script.index("function initFilter") : script.index("function applyFocusState")]
+
+        self.assertIn('select.value = "hide-resolved";', filter_block)
+        self.assertIn('state.filter = select.value || "hide-resolved";', filter_block)
+
     def test_rerender_preserves_card_positions(self) -> None:
         script = (ROOT / "templates/review-comments.js").read_text(encoding="utf-8")
         render_block = script[script.index("function renderCommentCards") : script.index("function createCommentCard")]
