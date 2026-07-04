@@ -216,6 +216,8 @@ body {
   display: flex; align-items: center; justify-content: space-between;
   font-size: var(--fs-caption); letter-spacing: .12em; text-transform: uppercase;
   color: var(--ink-3); font-weight: 650; margin-bottom: var(--sp-2);
+  /* cards pushed above the layer top slide underneath the header */
+  position: relative; z-index: 7; background: var(--bg-app);
 }
 .cmt-rail-count { font-family: var(--font-mono); letter-spacing: 0; }
 .cmt-layer { position: relative; }
@@ -825,6 +827,8 @@ figcaption .fc-no { font-family: var(--font-mono); font-weight: 600; color: var(
 }
 /* desktop absolute positioning */
 .doc-grid .cmt { position: absolute; left: 0; right: 0; width: 100%; }
+/* animate re-clustering only after the first layout pass */
+.doc-grid .cmt-layer.is-positioned .cmt { transition: box-shadow .15s, border-color .15s, transform .15s, top .22s cubic-bezier(.2, .6, .35, 1); }
 .cmt[data-cstate="open"]     { border-left-color: var(--open); }
 .cmt[data-cstate="reply"]    { border-left-color: var(--reply); }
 .cmt[data-cstate="resolved"] { border-left-color: var(--resolved); opacity: .78; }

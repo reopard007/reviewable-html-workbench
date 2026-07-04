@@ -97,6 +97,7 @@
 
   const documentId = document.querySelector("[data-document-id]")?.dataset.documentId || "document";
   const storageKey = STORAGE_PREFIX + documentId;
+  const CARD_GAP = 14;
   const state = {
     comments: { schema_version: "1.0", document_id: documentId, comments: [] },
     selected: null,
@@ -104,6 +105,7 @@
     serverWritable: false,
     ignoreSelectionChange: false,
     activeCommentId: null,
+    pin: null,
     filter: "all",
     positionFrame: 0,
   };
@@ -507,7 +509,7 @@
       event.stopPropagation();
       activate(thread.id, true);
     });
-    highlight.addEventListener("focus", () => activate(thread.id, false));
+    highlight.addEventListener("focus", () => activate(thread.id, true));
     return highlight;
   }
 
@@ -522,9 +524,21 @@
     if (!ui.commentLayer) {
       return;
     }
+    const previousTops = new Map();
+    ui.commentLayer.querySelectorAll(".cmt").forEach((card) => {
+      if (card.dataset.for && card.style.top !== "") {
+        previousTops.set(card.dataset.for, card.style.top);
+      }
+    });
     ui.commentLayer.innerHTML = "";
     state.comments.comments.forEach((thread, index) => {
-      ui.commentLayer.appendChild(createCommentCard(thread, index + 1));
+      const card = createCommentCard(thread, index + 1);
+      const previousTop = previousTops.get(thread.id);
+      if (previousTop !== undefined) {
+        card.style.position = "absolute";
+        card.style.top = previousTop;
+      }
+      ui.commentLayer.appendChild(card);
     });
     updateCommentCount();
     if (state.activeCommentId) {
@@ -625,6 +639,9 @@
       if (state.activeCommentId === thread.id) {
         state.activeCommentId = null;
       }
+      if (state.pin && state.pin.id === thread.id) {
+        state.pin = null;
+      }
       await saveComments();
       renderComments();
     });
@@ -656,7 +673,10 @@
     if (!current || index < 0) {
       return;
     }
-    current.replaceWith(createCommentCard(thread, index + 1));
+    const next = createCommentCard(thread, index + 1);
+    next.style.position = current.style.position;
+    next.style.top = current.style.top;
+    current.replaceWith(next);
   }
 
   function updateThreadAnchors(thread) {
@@ -757,34 +777,68 @@
     if (!layer) {
       return;
     }
-    const cards = Array.from(layer.querySelectorAll(".cmt"));
+    const allCards = Array.from(layer.querySelectorAll(".cmt"));
     if (!isDesktopRail()) {
-      for (const card of cards) {
+      for (const card of allCards) {
         card.style.position = "";
         card.style.top = "";
       }
       return;
     }
     const layerRect = layer.getBoundingClientRect();
-    cards.sort((a, b) => {
-      const aAnchor = document.querySelector(commentSelector(a.dataset.for));
-      const bAnchor = document.querySelector(commentSelector(b.dataset.for));
-      const aTop = aAnchor ? aAnchor.getBoundingClientRect().top : 0;
-      const bTop = bAnchor ? bAnchor.getBoundingClientRect().top : 0;
-      return aTop - bTop;
-    });
-    let cursor = 0;
-    for (const card of cards) {
+    const entries = [];
+    let fallbackIdeal = 0;
+    for (const card of allCards) {
       if (card.hidden || card.style.display === "none") {
         continue;
       }
       const anchor = document.querySelector(commentSelector(card.dataset.for));
-      const ideal = anchor ? anchor.getBoundingClientRect().top - layerRect.top + layer.scrollTop : cursor;
-      const top = Math.max(ideal, cursor);
-      card.style.position = "absolute";
-      card.style.top = `${top}px`;
-      cursor = top + card.offsetHeight + 14;
+      const ideal = anchor ? anchor.getBoundingClientRect().top - layerRect.top : fallbackIdeal;
+      entries.push({ card, ideal, height: card.offsetHeight });
+      fallbackIdeal = ideal;
     }
+    entries.sort((a, b) => a.ideal - b.ideal);
+    const pinIndex = state.pin
+      ? entries.findIndex((entry) => entry.card.dataset.for === state.pin.id)
+      : -1;
+    const tops = layoutCardTops(entries, pinIndex);
+    entries.forEach((entry, index) => {
+      entry.card.style.position = "absolute";
+      entry.card.style.top = `${tops[index]}px`;
+    });
+    layer.classList.add("is-positioned");
+  }
+
+  // Lay out cards top-down at their anchor positions without overlap. When a
+  // card is pinned (the one the user just interacted with), it stays put —
+  // "anchor" pins it beside its highlighted text, "hold" keeps its current
+  // spot — and the surrounding cards yield instead of the document scrolling.
+  // Cards above the pinned one may move past the layer top (negative top) so
+  // the pinned card is never displaced.
+  function layoutCardTops(entries, pinIndex) {
+    const tops = entries.map((entry) => entry.ideal);
+    if (pinIndex >= 0) {
+      const pinned = entries[pinIndex];
+      if (state.pin.mode === "hold" && pinned.card.style.top !== "") {
+        tops[pinIndex] = parseFloat(pinned.card.style.top);
+      }
+      for (let index = pinIndex - 1; index >= 0; index -= 1) {
+        const limit = tops[index + 1] - CARD_GAP - entries[index].height;
+        tops[index] = Math.min(entries[index].ideal, limit);
+      }
+      let cursor = tops[pinIndex] + pinned.height + CARD_GAP;
+      for (let index = pinIndex + 1; index < entries.length; index += 1) {
+        tops[index] = Math.max(entries[index].ideal, cursor);
+        cursor = tops[index] + entries[index].height + CARD_GAP;
+      }
+      return tops;
+    }
+    let cursor = 0;
+    for (let index = 0; index < entries.length; index += 1) {
+      tops[index] = Math.max(tops[index], cursor, 0);
+      cursor = tops[index] + entries[index].height + CARD_GAP;
+    }
+    return tops;
   }
 
   function schedulePositionCards() {
@@ -802,21 +856,18 @@
     return window.matchMedia("(min-width: 901px)").matches && (!viewDoc || viewDoc.classList.contains("active"));
   }
 
-  function activate(commentId, scrollCard = true) {
+  // alignToAnchor=true: activation came from the document side (highlight,
+  // badge, new comment) — bring the card to the anchored text. false: the
+  // user is working inside the card — keep it under their cursor. Either way
+  // the document itself never scrolls; only the cards move.
+  function activate(commentId, alignToAnchor = true) {
     if (!commentId) {
       return;
     }
     state.activeCommentId = commentId;
+    state.pin = { id: commentId, mode: alignToAnchor ? "anchor" : "hold" };
     setActiveClasses(commentId);
     schedulePositionCards();
-    if (scrollCard) {
-      window.requestAnimationFrame(() => {
-        const card = document.getElementById(cardId(commentId));
-        if (card) {
-          card.scrollIntoView({ behavior: "smooth", block: "nearest" });
-        }
-      });
-    }
   }
 
   function setActiveClasses(commentId) {

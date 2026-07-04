@@ -22,6 +22,7 @@ class ReviewCommentsJavaScriptTest(unittest.TestCase):
             "reviewBlockForRange",
             "renderCommentCards",
             "positionCards",
+            "layoutCardTops",
             "activate",
             "initPublishToggle",
             "setPublished",
@@ -62,7 +63,31 @@ class ReviewCommentsJavaScriptTest(unittest.TestCase):
         self.assertIn('card.dataset.cstate = cardState', script)
         self.assertIn('card.dataset.for = thread.id || ""', script)
         self.assertIn('document.querySelectorAll(".cx.is-active, .cmt.is-active")', script)
-        self.assertIn("card.scrollIntoView({ behavior: \"smooth\", block: \"nearest\" })", script)
+
+    def test_activation_moves_cards_and_never_scrolls_the_document(self) -> None:
+        script = (ROOT / "templates/review-comments.js").read_text(encoding="utf-8")
+        activate_block = script[script.index("function activate") : script.index("function setActiveClasses")]
+
+        self.assertNotIn("scrollIntoView", script)
+        self.assertIn('state.pin = { id: commentId, mode: alignToAnchor ? "anchor" : "hold" };', activate_block)
+        self.assertIn("schedulePositionCards();", activate_block)
+
+    def test_position_cards_pins_active_card_and_lays_out_neighbours(self) -> None:
+        script = (ROOT / "templates/review-comments.js").read_text(encoding="utf-8")
+        layout_block = script[script.index("function layoutCardTops") : script.index("function schedulePositionCards")]
+
+        self.assertIn('state.pin.mode === "hold"', layout_block)
+        self.assertIn("Math.min(entries[index].ideal, limit)", layout_block)
+        self.assertIn("Math.max(tops[index], cursor, 0)", layout_block)
+
+    def test_rerender_preserves_card_positions(self) -> None:
+        script = (ROOT / "templates/review-comments.js").read_text(encoding="utf-8")
+        render_block = script[script.index("function renderCommentCards") : script.index("function createCommentCard")]
+        replace_block = script[script.index("function replaceCommentCard") : script.index("function updateThreadAnchors")]
+
+        self.assertIn("previousTops", render_block)
+        self.assertIn("card.style.top = previousTop;", render_block)
+        self.assertIn("next.style.top = current.style.top;", replace_block)
 
     def test_filter_visibility_keeps_highlight_text_visible(self) -> None:
         script = (ROOT / "templates/review-comments.js").read_text(encoding="utf-8")
@@ -194,7 +219,8 @@ class ReviewCommentsJavaScriptTest(unittest.TestCase):
         self.assertIn("await saveComments();", status_block)
         self.assertIn("refreshThreadDisplay(thread);", status_block)
         self.assertIn("function replaceCommentCard(thread)", status_block)
-        self.assertIn("current.replaceWith(createCommentCard(thread, index + 1));", status_block)
+        self.assertIn("const next = createCommentCard(thread, index + 1);", status_block)
+        self.assertIn("current.replaceWith(next);", status_block)
         self.assertIn("function updateThreadAnchors(thread)", status_block)
         self.assertIn("element.dataset.state = threadCardState(thread);", status_block)
         self.assertIn("function updateBlockCommentState(blockId)", status_block)
